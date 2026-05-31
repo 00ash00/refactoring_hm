@@ -1,11 +1,13 @@
-# student_manager.py - Main business logic
-# This class handles everything related to student management
-# It processes grades, attendance, reports, and notifications
-import datetime
-import json
-import os
+"""Business logic for the student grade management system."""
 
-from utils import format_name, format_name_for_report, validate_email, log_action
+from datetime import datetime
+
+from utils import (
+    format_name_for_report,
+    validate_email,
+    log_action,
+    get_letter_grade,
+)
 
 
 class StudentManager:
@@ -14,16 +16,18 @@ class StudentManager:
     notifications, data persistence, and statistics."""
 
     def __init__(self):
+
         self.students = []
         self.processed_count = 0
-        self.error_log = []
         self.notification_log = []
-        self._cache = {}  # might be useful for performance later
+
 
     def add_student(self, student):
         self.students.append(student)
 
+
     # This is the main processing method
+
     def process_students(self, mode, output_dir, send_notifications,
                          notification_prefix, min_attendance_pct,
                          include_warnings, export_format):
@@ -72,7 +76,7 @@ class StudentManager:
                         self.notification_log.append({
                             "to": s.email,
                             "message": msg,
-                            "sent_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "sent_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                             "type": "grade"
                         })
                         log_action("NOTIFICATION", f"Grade notification sent to {s.email}")
@@ -95,7 +99,7 @@ class StudentManager:
                             self.notification_log.append({
                                 "to": s.email,
                                 "message": msg,
-                                "sent_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "sent_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                 "type": "attendance"
                             })
                             log_action("NOTIFICATION", f"Attendance warning sent to {s.email}")
@@ -125,7 +129,7 @@ class StudentManager:
             if include_header:
                 lines.append("=" * 60)
                 lines.append("STUDENT GRADES REPORT")
-                lines.append("Generated: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 lines.append("=" * 60)
                 lines.append("")
 
@@ -171,7 +175,7 @@ class StudentManager:
             if include_header:
                 lines.append("=" * 60)
                 lines.append("STUDENT ATTENDANCE REPORT")
-                lines.append("Generated: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 lines.append("=" * 60)
                 lines.append("")
 
@@ -210,7 +214,7 @@ class StudentManager:
             if include_header:
                 lines.append("=" * 60)
                 lines.append("FULL STUDENT REPORT")
-                lines.append("Generated: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 lines.append("=" * 60)
                 lines.append("")
 
@@ -236,35 +240,6 @@ class StudentManager:
 
         return report_text
 
-    def export_data(self, students, fmt, filepath):
-        if fmt == "json":
-            data = []
-            for s in students:
-                d = {}
-                d["name"] = s.name
-                d["student_id"] = s.student_id
-                d["email"] = s.email
-                d["final_grade"] = s.final_grade
-                d["gpa"] = s.gpa
-                d["attendance_count"] = s.attendance_count
-                d["warning"] = s.warning
-                d["status"] = s.status
-                d["scholarship_eligible"] = s.scholarship_eligible
-                data.append(d)
-            result = json.dumps(data, indent=2)
-        elif fmt == "csv":
-            result = "name,student_id,email,final_grade,gpa,attendance,warning,status\n"
-            for s in students:
-                result += f"{s.name},{s.student_id},{s.email},{s.final_grade},{s.gpa},{s.attendance_count},{s.warning},{s.status}\n"
-        else:
-            result = ""
-            for s in students:
-                result += s.name + "|" + str(s.student_id) + "|" + str(s.final_grade) + "\n"
-
-        if filepath:
-            with open(filepath, "w") as f:
-                f.write(result)
-        return result
 
     # Get statistics about students
     def get_statistics(self, students):
@@ -334,18 +309,3 @@ class StudentManager:
             "scholarship_eligible": scholarship_count,
             "pass_rate": round((a_count + b_count + c_count + d_count) / len(students) * 100, 1)
         }
-
-    # Search for students - might need this later
-    def search_students(self, query, field):
-        results = []
-        for s in self.students:
-            if field == "name":
-                if query.lower() in s.name.lower():
-                    results.append(s)
-            elif field == "major":
-                if query.lower() in s.major.lower():
-                    results.append(s)
-            elif field == "id":
-                if str(query) == str(s.student_id):
-                    results.append(s)
-        return results
