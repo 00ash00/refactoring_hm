@@ -3,16 +3,20 @@
 Student Grade Management System
 ================================
 A system for processing student grades, attendance, and generating reports.
-
 Run: python3 main.py
 """
+
 from models import Student
 from student_manager import StudentManager
 from utils import get_current_semester, log_action
 
 
 def create_sample_students():
-    """Create sample student data for demonstration."""
+    """
+    Create sample student data for demonstration.
+
+    """
+
     students = [
         Student("Alice Johnson", 1001, "alice@university.edu",
                 [92, 88, 95, 91, 87], 38,
@@ -47,6 +51,7 @@ def create_sample_students():
                 1, "Art", "555-0801", "258 Creative Ave",
                 "Sara Davis (555-0802)", "2024-09-01", False),
     ]
+
     return students
 
 
@@ -57,53 +62,31 @@ def main():
     print("=" * 60)
     print()
 
-    # Initialize the manager
+    # Initialize the manager and load students
     manager = StudentManager()
-
-    # Load students
     students = create_sample_students()
     for s in students:
         manager.add_student(s)
-
     log_action("SYSTEM", f"Loaded {len(students)} students")
 
     # Step 1: Process grades
     print(">>> Processing Grades...")
-    graded = manager.process_students(
-        mode="grade",
-        output_dir="./output",
-        send_notifications=True,
-        notification_prefix="Dear",
-        min_attendance_pct=75,
-        include_warnings=True,
-        export_format="json"
-    )
+    graded = manager.process_grades(send_notifications=True, notification_prefix="Dear")
     print(f"    Processed {len(graded)} students for grading.\n")
 
     # Step 2: Process attendance
     print(">>> Processing Attendance...")
-    attended = manager.process_students(
-        mode="attendance",
-        output_dir="./output",
+    attended = manager.process_attendance(
         send_notifications=True,
         notification_prefix="Important:",
         min_attendance_pct=75,
         include_warnings=True,
-        export_format="json"
     )
     print(f"    Processed {len(attended)} students for attendance.\n")
 
     # Step 3: Update statuses
     print(">>> Updating Student Statuses...")
-    manager.process_students(
-        mode="status",
-        output_dir="./output",
-        send_notifications=False,
-        notification_prefix="",
-        min_attendance_pct=75,
-        include_warnings=True,
-        export_format="json"
-    )
+    manager.update_statuses()
     print("    Statuses updated.\n")
 
     # Step 4: Generate grade report
@@ -114,7 +97,6 @@ def main():
         include_header=True,
         include_summary=True,
         sort_by="grade",
-        output_file=None
     )
     print(grade_report)
     print()
@@ -127,7 +109,6 @@ def main():
         include_header=True,
         include_summary=True,
         sort_by="attendance",
-        output_file=None
     )
     print(attendance_report)
     print()
@@ -142,7 +123,9 @@ def main():
     print(f"    Pass Rate:             {stats['pass_rate']}%")
     print(f"    Scholarship Eligible:  {stats['scholarship_eligible']}")
     print(f"    Attendance Warnings:   {stats['warnings']}")
-    print(f"    Grade Distribution:    A={stats['grade_a']} B={stats['grade_b']} C={stats['grade_c']} D={stats['grade_d']} F={stats['grade_f']}")
+    print(f"    Grade Distribution:    "
+          f"A={stats['grade_a']} B={stats['grade_b']} C={stats['grade_c']} "
+          f"D={stats['grade_d']} F={stats['grade_f']}")
     print()
 
     # Step 7: Show notifications sent

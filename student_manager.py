@@ -1,5 +1,6 @@
 """Business logic for the student grade management system."""
 
+from collections import Counter
 from datetime import datetime
 
 from utils import (
@@ -10,10 +11,21 @@ from utils import (
 )
 
 
+# Module-level constants (all magic numbers gathered here)
+
+TOTAL_CLASSES = 40            # number of classes in a semester
+GPA_DIVISOR = 25              # converts numeric avg (0-100) to 4.0 scale
+SCHOLARSHIP_MIN_AVG = 85      # numeric avg threshold for scholarship
+SCHOLARSHIP_MIN_ATT = 35      # min classes attended for scholarship
+TIMESTAMP_FMT = "%Y-%m-%d %H:%M:%S"
+
+
 class StudentManager:
-    """The main class that manages all student operations.
-    Handles grading, attendance tracking, report generation,
-    notifications, data persistence, and statistics."""
+
+    """
+    Stores students and orchestrates grade/attendance processing.
+
+    """
 
     def __init__(self):
 
@@ -21,291 +33,244 @@ class StudentManager:
         self.processed_count = 0
         self.notification_log = []
 
-
     def add_student(self, student):
+
         self.students.append(student)
 
+    # helpers
 
-    # This is the main processing method
+    def _now(self):
 
-    def process_students(self, mode, output_dir, send_notifications,
-                         notification_prefix, min_attendance_pct,
-                         include_warnings, export_format):
-        results = []
-        # Process each student based on the mode
+        return datetime.now().strftime(TIMESTAMP_FMT)
+
+    def _log_notification(self, student, message, kind):
+
+        self.notification_log.append({
+
+            "to": student.email,
+            "message": message,
+            "sent_at": self._now(),
+            "type": kind,
+        })
+
+        log_action("NOTIFICATION", f"{kind.capitalize()} "
+                                   f"{'warning' if kind == 'attendance' else 'notification'} "
+                                   f"sent to {student.email}")
+
+    # processing
+
+    def process_grades(self, send_notifications=True, notification_prefix="Dear"):
+
+        """
+        Compute final grade + GPA for each student; send notifications.
+
+        """
+
         for s in self.students:
-            if mode == "grade":
-                # Calculate the average grade for the student
-                total = 0
-                count = 0
-                for g in s.grades:
-                    total = total + g
-                    count = count + 1
-                if count > 0:
-                    avg = total / count
-                else:
-                    avg = 0
 
-                # Determine the letter grade based on thresholds
-                if avg >= 90:
-                    letter = "A"
-                elif avg >= 80:
-                    letter = "B"
-                elif avg >= 70:
-                    letter = "C"
-                elif avg >= 60:
-                    letter = "D"
-                else:
-                    letter = "F"
+            avg = sum(s.grades) / len(s.grades) if s.grades else 0
+            s.final_grade = get_letter_grade(avg)
+            s.gpa = avg / GPA_DIVISOR
 
-                s.final_grade = letter
-                s.gpa = avg / 25  # Convert to 4.0 scale
+            if avg >= SCHOLARSHIP_MIN_AVG and s.attendance_count >= SCHOLARSHIP_MIN_ATT:
+                s.scholarship_eligible = True
+            self.processed_count += 1
 
-                # Check scholarship eligibility
-                if avg >= 85 and s.attendance_count >= 35:
-                    s.scholarship_eligible = True
+            if send_notifications and validate_email(s.email):
+                msg = (f"{notification_prefix} {s.name}, your grade is "
+                       f"{s.final_grade} (GPA: {round(s.gpa, 2)})")
+                self._log_notification(s, msg, "grade")
 
-                results.append(s)
-                self.processed_count += 1
+        return self.students
 
-                # Send notification if enabled
-                if send_notifications:
-                    if validate_email(s.email):
-                        msg = notification_prefix + " " + s.name + ", your grade is " + letter
-                        msg += " (GPA: " + str(round(s.gpa, 2)) + ")"
-                        self.notification_log.append({
-                            "to": s.email,
-                            "message": msg,
-                            "sent_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            "type": "grade"
-                        })
-                        log_action("NOTIFICATION", f"Grade notification sent to {s.email}")
 
-            elif mode == "attendance":
-                # Calculate attendance percentage
-                total_classes = 40  # total classes in semester
-                attended = s.attendance_count
-                rate = attended / total_classes * 100
+    def process_attendance(self, send_notifications=True,
+                           notification_prefix="Important:",
+                           min_attendance_pct=75, include_warnings=True):
 
-                if rate < min_attendance_pct:
-                    s.warning = True
-                    if include_warnings:
-                        s.notes.append("Low attendance warning: " + str(round(rate, 1)) + "%")
+        """
+        Flag students under min_attendance_pct; send warning notifications.
 
-                    # Send notification if enabled
-                    if send_notifications:
-                        if validate_email(s.email):
-                            msg = notification_prefix + " " + s.name + ", attendance warning: " + str(round(rate, 1)) + "%"
-                            self.notification_log.append({
-                                "to": s.email,
-                                "message": msg,
-                                "sent_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                "type": "attendance"
-                            })
-                            log_action("NOTIFICATION", f"Attendance warning sent to {s.email}")
+        """
 
-                results.append(s)
-                self.processed_count += 1
+        for s in self.students:
+            rate = s.attendance_count / TOTAL_CLASSES * 100
 
-            elif mode == "status":
-                # Update student status based on grades and attendance
-                if s.final_grade == "F":
-                    s.status = "probation"
-                elif s.warning:
-                    s.status = "warning"
-                else:
-                    s.status = "good_standing"
-                results.append(s)
-                self.processed_count += 1
+            if rate < min_attendance_pct:
+                s.warning = True
 
-        return results
+                if include_warnings:
+                    s.notes.append(f"Low attendance warning: {round(rate, 1)}%")
 
-    # Generate a report for the students
-    def generate_report(self, students, report_type, include_header,
-                        include_summary, sort_by, output_file):
-        lines = []
+                if send_notifications and validate_email(s.email):
+                    msg = (f"{notification_prefix} {s.name}, "
+                           f"attendance warning: {round(rate, 1)}%")
+                    self._log_notification(s, msg, "attendance")
+            self.processed_count += 1
+
+        return self.students
+
+
+    def update_statuses(self):
+
+        """
+        Set each student's status based on grade and attendance flags.
+
+        """
+
+        for s in self.students:
+
+            if s.final_grade == "F":
+                s.status = "probation"
+
+            elif s.warning:
+                s.status = "warning"
+
+            else:
+                s.status = "good_standing"
+            self.processed_count += 1
+
+        return self.students
+
+    # reports
+
+    def _sort_students(self, students, sort_by):
+
+        if sort_by == "name":
+            return sorted(students, key=lambda x: x.name)
+
+        if sort_by == "grade":
+            return sorted(students, key=lambda x: x.gpa or 0, reverse=True)
+
+        if sort_by == "attendance":
+            return sorted(students, key=lambda x: x.attendance_count, reverse=True)
+
+        if sort_by == "id":
+            return sorted(students, key=lambda x: x.student_id)
+
+        return students
+
+
+    def _report_header(self, title):
+
+        return [
+            "=" * 60,
+            title,
+            f"Generated: {self._now()}",
+            "=" * 60,
+            "",
+        ]
+
+
+    def _grade_report(self, students, include_header, include_summary, sort_by):
+
+        lines = self._report_header("STUDENT GRADES REPORT") if include_header else []
+
+        for s in self._sort_students(students, sort_by):
+            line = (f"  {format_name_for_report(s.name):<30} "
+                    f"| Grade: {s.final_grade or 'N/A':<3} "
+                    f"| GPA: {s.gpa or 0:.2f}")
+
+            if s.scholarship_eligible:
+                line += " | ★ SCHOLARSHIP"
+
+            lines.append(line)
+
+        if include_summary:
+
+            gpas = [s.gpa for s in students if s.gpa is not None]
+            avg_gpa = sum(gpas) / len(gpas) if gpas else 0
+            grade_counts = Counter(s.final_grade for s in students)
+            scholarship_count = sum(1 for s in students if s.scholarship_eligible)
+            lines += [
+                "",
+                "-" * 60,
+                f"  Total Students: {len(students)}",
+                f"  Average GPA: {avg_gpa:.2f}",
+                f"  Grade Distribution: "
+                f"A={grade_counts['A']}, B={grade_counts['B']}, "
+                f"C={grade_counts['C']}, D={grade_counts['D']}, F={grade_counts['F']}",
+                f"  Scholarship Eligible: {scholarship_count}",
+            ]
+
+        return lines
+
+
+    def _attendance_report(self, students, include_header, include_summary, sort_by):
+
+        lines = self._report_header("STUDENT ATTENDANCE REPORT") if include_header else []
+
+        for s in self._sort_students(students, sort_by):
+
+            rate = s.attendance_count / TOTAL_CLASSES * 100
+            mark = "⚠️" if s.warning else "✓"
+            lines.append(f"  {format_name_for_report(s.name):<30} "
+                         f"| Attended: {s.attendance_count}/{TOTAL_CLASSES} "
+                         f"({rate:.0f}%) {mark}")
+
+        if include_summary:
+
+            total_att = sum(s.attendance_count for s in students)
+            avg_att = total_att / len(students) if students else 0
+            warning_count = sum(1 for s in students if s.warning)
+            lines += [
+                "",
+                "-" * 60,
+                f"  Total Students: {len(students)}",
+                f"  Average Attendance: {avg_att:.1f}/{TOTAL_CLASSES} "
+                f"({avg_att / TOTAL_CLASSES * 100:.0f}%)",
+                f"  Students with Warnings: {warning_count}",
+            ]
+
+        return lines
+
+
+    def generate_report(self, students, report_type="grades",
+                        include_header=True, include_summary=True, sort_by="name"):
+
+        """Build a textual report. Dispatches to a private builder per type."""
 
         if report_type == "grades":
-            if include_header:
-                lines.append("=" * 60)
-                lines.append("STUDENT GRADES REPORT")
-                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                lines.append("=" * 60)
-                lines.append("")
-
-            # Sort students
-            if sort_by == "name":
-                sorted_students = sorted(students, key=lambda x: x.name)
-            elif sort_by == "grade":
-                sorted_students = sorted(students, key=lambda x: x.gpa if x.gpa else 0, reverse=True)
-            elif sort_by == "id":
-                sorted_students = sorted(students, key=lambda x: x.student_id)
-            else:
-                sorted_students = students
-
-            for s in sorted_students:
-                formatted = format_name_for_report(s.name)
-                line = f"  {formatted:<30} | Grade: {s.final_grade or 'N/A':<3} | GPA: {s.gpa or 0:.2f}"
-                if s.scholarship_eligible:
-                    line += " | ★ SCHOLARSHIP"
-                lines.append(line)
-
-            if include_summary:
-                lines.append("")
-                lines.append("-" * 60)
-                # Calculate summary statistics
-                total_gpa = 0
-                count = 0
-                grade_counts = {"A": 0, "B": 0, "C": 0, "D": 0, "F": 0}
-                for s in students:
-                    if s.gpa is not None:
-                        total_gpa += s.gpa
-                        count += 1
-                    if s.final_grade in grade_counts:
-                        grade_counts[s.final_grade] += 1
-
-                avg_gpa = total_gpa / count if count > 0 else 0
-                lines.append(f"  Total Students: {len(students)}")
-                lines.append(f"  Average GPA: {avg_gpa:.2f}")
-                lines.append(f"  Grade Distribution: A={grade_counts['A']}, B={grade_counts['B']}, C={grade_counts['C']}, D={grade_counts['D']}, F={grade_counts['F']}")
-                scholarship_count = sum(1 for s in students if s.scholarship_eligible)
-                lines.append(f"  Scholarship Eligible: {scholarship_count}")
+            lines = self._grade_report(students, include_header, include_summary, sort_by)
 
         elif report_type == "attendance":
-            if include_header:
-                lines.append("=" * 60)
-                lines.append("STUDENT ATTENDANCE REPORT")
-                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                lines.append("=" * 60)
-                lines.append("")
+            lines = self._attendance_report(students, include_header, include_summary, sort_by)
 
-            # Sort students
-            if sort_by == "name":
-                sorted_students = sorted(students, key=lambda x: x.name)
-            elif sort_by == "attendance":
-                sorted_students = sorted(students, key=lambda x: x.attendance_count, reverse=True)
-            elif sort_by == "id":
-                sorted_students = sorted(students, key=lambda x: x.student_id)
-            else:
-                sorted_students = students
+        else:
+            lines = []
 
-            for s in sorted_students:
-                formatted = format_name_for_report(s.name)
-                rate = s.attendance_count / 40 * 100
-                status_mark = "⚠️" if s.warning else "✓"
-                line = f"  {formatted:<30} | Attended: {s.attendance_count}/40 ({rate:.0f}%) {status_mark}"
-                lines.append(line)
+        return "\n".join(lines)
 
-            if include_summary:
-                lines.append("")
-                lines.append("-" * 60)
-                total_att = 0
-                warning_count = 0
-                for s in students:
-                    total_att += s.attendance_count
-                    if s.warning:
-                        warning_count += 1
-                avg_att = total_att / len(students) if students else 0
-                lines.append(f"  Total Students: {len(students)}")
-                lines.append(f"  Average Attendance: {avg_att:.1f}/40 ({avg_att/40*100:.0f}%)")
-                lines.append(f"  Students with Warnings: {warning_count}")
+    # statistics
 
-        elif report_type == "full":
-            if include_header:
-                lines.append("=" * 60)
-                lines.append("FULL STUDENT REPORT")
-                lines.append("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                lines.append("=" * 60)
-                lines.append("")
-
-            for s in students:
-                formatted = format_name_for_report(s.name)
-                rate = s.attendance_count / 40 * 100
-                lines.append(f"  {formatted}")
-                lines.append(f"    ID: {s.student_id} | Year: {s.year} | Major: {s.major}")
-                lines.append(f"    Grade: {s.final_grade or 'N/A'} | GPA: {s.gpa or 0:.2f}")
-                lines.append(f"    Attendance: {s.attendance_count}/40 ({rate:.0f}%)")
-                lines.append(f"    Status: {s.status}")
-                if s.notes:
-                    lines.append(f"    Notes: {'; '.join(s.notes)}")
-                lines.append("")
-
-        report_text = "\n".join(lines)
-
-        if output_file:
-            os.makedirs(os.path.dirname(output_file) if os.path.dirname(output_file) else ".", exist_ok=True)
-            with open(output_file, "w") as f:
-                f.write(report_text)
-            log_action("REPORT", f"Report saved to {output_file}")
-
-        return report_text
-
-
-    # Get statistics about students
     def get_statistics(self, students):
+
+        """
+        Return a dict of summary stats over the given students.
+
+        """
+
         if not students:
+
             return {}
 
-        # Calculate GPA statistics
-        total_gpa = 0
-        gpas = []
-        for s in students:
-            if s.gpa is not None:
-                total_gpa += s.gpa
-                gpas.append(s.gpa)
-
-        avg_gpa = total_gpa / len(gpas) if gpas else 0
-
-        # Find highest and lowest GPA
-        highest_gpa = 0
-        lowest_gpa = 999
-        for g in gpas:
-            if g > highest_gpa:
-                highest_gpa = g
-            if g < lowest_gpa:
-                lowest_gpa = g
-
-        # Count grades
-        a_count = 0
-        b_count = 0
-        c_count = 0
-        d_count = 0
-        f_count = 0
-        for s in students:
-            if s.final_grade == "A":
-                a_count += 1
-            elif s.final_grade == "B":
-                b_count += 1
-            elif s.final_grade == "C":
-                c_count += 1
-            elif s.final_grade == "D":
-                d_count += 1
-            elif s.final_grade == "F":
-                f_count += 1
-
-        # Count attendance warnings
-        warning_count = 0
-        for s in students:
-            if s.warning:
-                warning_count += 1
-
-        # Count scholarship eligible
-        scholarship_count = 0
-        for s in students:
-            if s.scholarship_eligible:
-                scholarship_count += 1
+        gpas = [s.gpa for s in students if s.gpa is not None]
+        grade_counts = Counter(s.final_grade for s in students)
+        warnings = sum(1 for s in students if s.warning)
+        scholarship = sum(1 for s in students if s.scholarship_eligible)
+        passed = sum(grade_counts[g] for g in ("A", "B", "C", "D"))
 
         return {
             "total": len(students),
-            "avg_gpa": round(avg_gpa, 2),
-            "highest_gpa": round(highest_gpa, 2),
-            "lowest_gpa": round(lowest_gpa, 2),
-            "grade_a": a_count,
-            "grade_b": b_count,
-            "grade_c": c_count,
-            "grade_d": d_count,
-            "grade_f": f_count,
-            "warnings": warning_count,
-            "scholarship_eligible": scholarship_count,
-            "pass_rate": round((a_count + b_count + c_count + d_count) / len(students) * 100, 1)
+            "avg_gpa": round(sum(gpas) / len(gpas), 2) if gpas else 0,
+            "highest_gpa": round(max(gpas), 2) if gpas else 0,
+            "lowest_gpa": round(min(gpas), 2) if gpas else 0,
+            "grade_a": grade_counts["A"],
+            "grade_b": grade_counts["B"],
+            "grade_c": grade_counts["C"],
+            "grade_d": grade_counts["D"],
+            "grade_f": grade_counts["F"],
+            "warnings": warnings,
+            "scholarship_eligible": scholarship,
+            "pass_rate": round(passed / len(students) * 100, 1),
         }
